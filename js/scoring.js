@@ -4,13 +4,14 @@ import { W, H, CONTENT_IDS, overlapArea, outsideArea, contrast, colors, PALETTES
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
 
 // ---------- Stage 2: layout rules (4 × 10 points) ----------
-export function layoutRules(state) {
+const DEFAULT_TOL = { headY: 110, headFall: 200, overlapArea: 15000, alignTol: 10, alignFall: 80, minGap: 12, spread: 30 };
+export function layoutRules(state, tol = DEFAULT_TOL) {
   const els = CONTENT_IDS.map((id) => state.els[id]);
   const heading = state.els.heading;
 
   // 1. Heading at the top: it must be the highest element and close to the top.
   const topMost = els.every((e) => e === heading || heading.y <= e.y + 2);
-  const headingScore = topMost ? 10 * clamp01(1 - Math.max(0, heading.y - 110) / 200) : 0;
+  const headingScore = topMost ? 10 * clamp01(1 - Math.max(0, heading.y - tol.headY) / tol.headFall) : 0;
 
   // 2. Nothing overlapping, and everything inside the safe margins.
   let area = 0;
@@ -18,23 +19,23 @@ export function layoutRules(state) {
     for (let j = i + 1; j < els.length; j++) area += overlapArea(els[i], els[j]);
     area += outsideArea(els[i]);
   }
-  const overlapScore = 10 * clamp01(1 - area / 15000);
+  const overlapScore = 10 * clamp01(1 - area / tol.overlapArea);
 
   // 3. Lined up: all centred on the flyer, or all sharing a left edge.
   const centreDev = Math.max(...els.map((e) => Math.abs(e.x + e.w / 2 - W / 2)));
   const lefts = els.map((e) => e.x);
   const leftDev = Math.max(...lefts) - Math.min(...lefts);
   const dev = Math.min(centreDev, leftDev);
-  const alignScore = 10 * clamp01(1 - Math.max(0, dev - 10) / 80);
+  const alignScore = 10 * clamp01(1 - Math.max(0, dev - tol.alignTol) / tol.alignFall);
 
   // 4. Even spacing between sections (and no clutter left over).
   const sorted = [...els].sort((a, b) => a.y - b.y);
   const gaps = [];
   for (let i = 1; i < sorted.length; i++) gaps.push(sorted[i].y - (sorted[i - 1].y + sorted[i - 1].h));
   let spacing = 10;
-  for (const g of gaps) if (g < 12) spacing -= g < 0 ? 3 : 2;
+  for (const g of gaps) if (g < tol.minGap) spacing -= g < 0 ? 3 : 2;
   const spread = Math.max(...gaps.map((g) => Math.max(0, g))) - Math.min(...gaps.map((g) => Math.max(0, g)));
-  if (spread > 30) spacing -= Math.min(5, (spread - 30) / 12);
+  if (spread > tol.spread) spacing -= Math.min(5, (spread - tol.spread) / 12);
   spacing -= state.stickers.length * 2;
   const spacingScore = Math.max(0, spacing);
 
@@ -63,15 +64,22 @@ export function readability(stateOrKey) {
   return { ratio: worst, pct: clamp01((worst - 1) / 8) * 100 };
 }
 export const backgroundScore = (key) => (key ? BACKGROUNDS[key].score : 0);
-export function lineSpacingScore(lh) {
+export function lineSpacingScore(lh, range = "normal") {
+  if (range === "strict") {
+    if (lh >= 1.4 && lh <= 1.6) return 10;
+    if (lh >= 1.3 && lh <= 1.7) return 6;
+    return 0;
+  }
   if (lh >= 1.3 && lh <= 1.65) return 10;
   if ((lh >= 1.15 && lh < 1.3) || (lh > 1.65 && lh <= 1.8)) return 6;
   return 0;
 }
 
 // ---------- Stage 1 ----------
-export function spotScore({ found, hinted, wrong }) {
-  const pts = found * 7.5 - (hinted ? 3.75 : 0) - wrong * 2.5;
+export function spotScore({ found, hints = 0, hinted, wrong }, target = 4, wrongPenalty = 2.5) {
+  const each = 30 / target;
+  const usedHints = hints || (hinted ? 1 : 0);
+  const pts = Math.min(found, target) * each - usedHints * (each / 2) - wrong * wrongPenalty;
   return round1(Math.max(0, Math.min(30, pts)));
 }
 

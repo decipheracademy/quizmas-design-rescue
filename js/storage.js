@@ -1,6 +1,6 @@
 // First-attempt lock and score saving (Google Sheet via Apps Script), with an offline queue.
 const CFG = window.DR_CONFIG;
-const QUEUE_KEY = "dr_queue_v1";
+const QUEUE_KEY = `qz_queue_${CFG.GAME_ID}`;
 
 const safe = {
   get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },

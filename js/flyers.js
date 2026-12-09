@@ -17,6 +17,7 @@ export const PALETTES = {
   snow: { name: "Snow & Navy", bg: "#ffffff", heading: "#0b2f6b", sub: "#1565c0", text: "#0b2f6b", tagBg: "#0b2f6b", tagText: "#ffffff", logoBg: "#4fc3f7", logoText: "#061a3a", accent: "#4fc3f7" },
   midnight: { name: "Midnight & Gold", bg: "#0b2f6b", heading: "#f6c453", sub: "#9fdcff", text: "#ffffff", tagBg: "#f6c453", tagText: "#2b1d00", logoBg: "#4fc3f7", logoText: "#061a3a", accent: "#f6c453" },
   clash: { name: "Candy Clash", bg: "#ff2d55", heading: "#2bd96b", sub: "#ffe600", text: "#1ec8ff", tagBg: "#2bd96b", tagText: "#ff2d55", logoBg: "#ffe600", logoText: "#2bd96b", accent: "#ffe600" },
+  mist: { name: "Ocean Mist", bg: "#d4ebf5", heading: "#5d93b5", sub: "#7aa9c6", text: "#6e9bb8", tagBg: "#5d93b5", tagText: "#e3f3fa", logoBg: "#a9d0e3", logoText: "#ffffff", accent: "#7aa9c6" },
   pale: { name: "Pale Frost", bg: "#4fc3f7", heading: "#e6f7ff", sub: "#d0efff", text: "#ffffff", tagBg: "#9fdcff", tagText: "#ffffff", logoBg: "#ffffff", logoText: "#9fdcff", accent: "#ffffff" },
 };
 export const PALETTE_CHOICES = ["snow", "clash", "midnight", "pale"];
@@ -51,6 +52,7 @@ export const VARIANTS = [
       { id: "scattered", label: "Logo scattered into the corner", rect: [6, 10, 300, 40] },
       { id: "cramped", label: "No space between sections", rect: [120, 462, 400, 40] },
     ],
+    blurry: { id: "blurry", label: "Blurry, low-quality picture", rect: [140, 150, 340, 172] },
   },
   {
     key: "talent",
@@ -70,6 +72,7 @@ export const VARIANTS = [
       { id: "contrast", label: "Details too pale to read", rect: [70, 440, 460, 150] },
       { id: "clutter", label: "Random stickers cluttering the top", rect: [356, 12, 236, 160] },
     ],
+    blurry: { id: "blurry", label: "Blurry, low-quality picture", rect: [130, 120, 222, 86] },
   },
   {
     key: "toys",
@@ -89,6 +92,7 @@ export const VARIANTS = [
       { id: "contrast", label: "Tagline too pale to read", rect: [100, 604, 400, 60] },
       { id: "clutter", label: "Random stickers cluttering the corner", rect: [14, 14, 230, 236] },
     ],
+    blurry: { id: "blurry", label: "Blurry, low-quality picture", rect: [252, 40, 318, 220] },
   },
 ];
 
@@ -96,7 +100,7 @@ export function makeState(variant) {
   const els = {};
   for (const id of CONTENT_IDS) els[id] = { id, ...SIZES[id], ...variant.broken[id] };
   const stickers = variant.stickers.map((p, i) => ({ id: "s" + i, emoji: STICKERS[i % STICKERS.length], x: p.x, y: p.y, w: 70, h: 70 }));
-  return { variant, els, stickers, palette: "glitch", colorFix: { ...variant.colorFix }, background: "plain", lineHeight: 0.95 };
+  return { variant, els, stickers, palette: "glitch", colorFix: { ...variant.colorFix }, background: "plain", lineHeight: 0.95, blurry: false };
 }
 
 export function cloneState(s) {
@@ -104,7 +108,7 @@ export function cloneState(s) {
     variant: s.variant,
     els: Object.fromEntries(Object.entries(s.els).map(([k, v]) => [k, { ...v }])),
     stickers: s.stickers.map((x) => ({ ...x })),
-    palette: s.palette, colorFix: { ...s.colorFix }, background: s.background, lineHeight: s.lineHeight,
+    palette: s.palette, colorFix: { ...s.colorFix }, background: s.background, lineHeight: s.lineHeight, blurry: s.blurry,
   };
 }
 
@@ -150,7 +154,8 @@ export function renderFlyer(container, state, { interactive = false } = {}) {
     f.appendChild(d);
     return d;
   };
-  add("picture", PICTURES[v.picture]);
+  const pic = add("picture", PICTURES[v.picture]);
+  if (state.blurry) { pic.style.filter = "blur(2.4px) saturate(.85)"; pic.style.imageRendering = "pixelated"; }
   add("heading", `${v.title}<small style="color:${p.sub}">${v.sub}</small>`, { color: p.heading });
   const det = add("details", v.details.map(([i, t]) => `<div class="d-line"><i>${i}</i><span>${t}</span></div>`).join(""), { color: p.text });
   det.style.setProperty("--lh", state.lineHeight);

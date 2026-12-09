@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="theme-color" content="#061a3a">
-<title>Design Rescue · Quizmas Game Hub</title>
+<title>Design Rescue (Levels) · Quizmas Game Hub</title>
 <meta name="description" content="Quizmas Season 3 graphic design game: fix Glitch's scrambled flyer before the doors open.">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preload" href="fonts/baloo-2-latin-800-normal.woff2" as="font" type="font/woff2" crossorigin>
@@ -44,7 +44,7 @@
     <p class="gift-hint" id="giftHint"><span class="tap-dot"></span>Tap the gift to unwrap</p>
   </div>
   <div class="title-reveal" id="titleReveal">
-    <p class="track">Graphic Design Track · Game 1</p>
+    <p class="track">Graphic Design Track · Game 1 · Levels for Basic 1 to SS 3</p>
     <h1 class="game-title"><span>Design</span> <span>Rescue</span></h1>
     <p class="game-sub">Fix That Flyer!</p>
     <button class="btn btn-gold" id="startBtn">Start</button>
@@ -55,11 +55,12 @@
 <section id="entry" class="screen">
   <form class="panel entry-panel" id="entryForm" novalidate>
     <h2>Who's playing?</h2>
-    <p class="muted">Your score is saved to the Quizmas leaderboard.</p>
+    <p class="muted">Type your name and pick your class. Your latest score goes on the scoreboard.</p>
     <label for="playerName">Your name</label>
     <input id="playerName" name="playerName" autocomplete="name" maxlength="40" placeholder="e.g. Ada Okafor" required>
-    <label for="quizmasId">Quizmas ID</label>
-    <input id="quizmasId" name="quizmasId" autocomplete="off" maxlength="20" placeholder="e.g. QZ-1024" required>
+    <label id="gradeLabel">Your class</label>
+    <div class="grade-picker" id="gradePicker" role="group" aria-labelledby="gradeLabel"></div>
+    <p class="band-note" id="bandNote" aria-live="polite"></p>
     <p class="form-error" id="entryError" role="alert"></p>
     <p class="attempt-note" id="attemptNote"></p>
     <button class="btn btn-gold" type="submit">Continue</button>
@@ -94,6 +95,7 @@
       <span data-s="3"><i>3</i><em>Final touch</em></span>
     </div>
     <div class="timer" id="timer"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="15.5" class="t-bg"/><circle cx="18" cy="18" r="15.5" class="t-fg" id="timerRing"/></svg><b id="timerText">1:00</b></div>
+    <span class="band-tag" id="bandTag"></span>
     <button class="icon-btn" id="muteBtn" aria-label="Sound on"><span>🔊</span></button>
   </header>
   <div class="play">
@@ -147,7 +149,8 @@
       <p class="save-status" id="saveStatus"></p>
       <div class="results-actions">
         <button class="btn btn-gold" id="badgeBtn">Download my Design Badge</button>
-        <button class="btn btn-ghost" id="againBtn">Play again (practice)</button>
+        <button class="btn btn-sky" id="boardBtn">🏆 Scoreboard</button>
+        <button class="btn btn-ghost" id="againBtn">Play again</button>
       </div>
     </div>
   </div>

@@ -9,11 +9,14 @@ import {
 import { layoutRules, paletteScore, readability, backgroundScore, lineSpacingScore, spotScore, level, feedback } from "./scoring.js";
 import { attemptsSoFar, registerAttempt, saveResult, flush, normaliseId } from "./storage.js";
 import { burst, confetti, makeBadge } from "./fx.js";
+import { openScoreboard } from "./scoreboard.js";
+import { renderGradePicker, bandOf, timeFactor } from "./grades.js";
+import { SETTINGS } from "./bands.js";
 
 const CFG = window.DR_CONFIG;
 // Testing switches: ?v=0|1|2 picks a flyer version, ?fast=1 shortens every stage to 4 seconds.
 const PARAMS = new URLSearchParams(location.search);
-if (PARAMS.get("fast") === "1") CFG.STAGE_TIME = { 1: 4, 2: 4, 3: 4 };
+const FAST = PARAMS.get("fast") === "1";
 const gsap = window.gsap;
 const $ = (id) => document.getElementById(id);
 const sfx = audio.sfx;
@@ -24,7 +27,11 @@ const S = {
   broken: null, work: null, flyerEl: null, scale: 1,
   spot: null, rules: null, touches: null, times: {}, startedAt: 0,
   choices: { palette: null, background: null, lineHeight: 0.95 },
+  grade: null, band: null,
 };
+// Settings for the student's band, and stage times adjusted for their class.
+const B = () => SETTINGS[S.band.key];
+const stageTime = (n) => (FAST ? 4 : Math.round(B().time[n] * timeFactor(S.grade)));
 window.__DR = S; // used by automated tests
 
 // ---------------------------------------------------------------- screens
@@ -160,21 +167,20 @@ function setupEntry() {
   const err = $("entryError");
   const note = $("attemptNote");
   const btn = form.querySelector("button");
-  $("quizmasId").addEventListener("input", () => { note.textContent = ""; btn.textContent = "Continue"; });
+  renderGradePicker($("gradePicker"), null, (g) => {
+    S.grade = g;
+    S.band = bandOf(g);
+    err.textContent = "";
+    $("bandNote").innerHTML = `${g.label}: <span class="band-stars">${"★".repeat(S.band.stars)}${"☆".repeat(4 - S.band.stars)}</span> ${S.band.name} level`;
+    sfx.pop();
+  });
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     const name = $("playerName").value.trim().replace(/\s+/g, " ");
-    const id = normaliseId($("quizmasId").value);
     if (name.length < 2) { err.textContent = "Please enter your name."; $("playerName").focus(); sfx.wrong(); return; }
-    if (!/^[A-Z0-9-]{3,20}$/.test(id)) { err.textContent = "Please enter your Quizmas ID (letters, numbers and dashes)."; $("quizmasId").focus(); sfx.wrong(); return; }
+    if (!S.grade) { err.textContent = "Please choose your class."; sfx.wrong(); return; }
     err.textContent = "";
-    const played = attemptsSoFar(id);
-    if (played > 0 && !note.textContent) {
-      note.textContent = "You've already played Design Rescue, so this round is practice. Your first score stays as your official score.";
-      btn.textContent = "Continue (practice)";
-      return;
-    }
-    S.player = { name, id };
+    S.player = { name, id: normaliseId(`${name}|${S.grade.id}`) };
     sfx.pop();
     showStory();
   });
@@ -220,7 +226,9 @@ function startRound() {
   S.official = before === 0;
   const variant = chooseVariant();
   S.broken = makeState(variant);
+  S.broken.blurry = B().blurry;
   S.work = cloneState(S.broken);
+  $("bandTag").innerHTML = `${S.grade.label} · ${S.band.name} <span class="band-stars">${"★".repeat(S.band.stars)}</span>`;
   S.spot = null; S.rules = null; S.touches = null; S.times = {};
   S.choices = { palette: null, background: null, lineHeight: 0.95 };
   S.startedAt = performance.now();
@@ -327,19 +335,23 @@ function stopTimer() {
 // ---------------------------------------------------------------- STAGE 1: spot the problems
 async function stage1() {
   setStageDots(1);
-  setSide("Spot the problems", "Tap every place where the flyer looks wrong. Careful: wrong taps cost points!");
+  const set = B();
+  setSide("Spot the problems", set.words.s1Side);
   drawFlyer(S.work);
   gsap.from("#desk", { rotationX: 50, transformPerspective: 1200, y: 120, opacity: 0, duration: 0.8, ease: "power3.out", clearProps: "transform" });
-  await stageCard(1, "Spot the Problem", "Glitch hid 4 design mistakes in this flyer. Tap each one you can find.", "I hid 4 mistakes. You'll never find them all!");
+  const all = [...S.work.variant.problems, ...(S.work.blurry && S.work.variant.blurry ? [S.work.variant.blurry] : [])];
+  const target = Math.min(set.find, all.length);
+  await stageCard(1, "Spot the Problem", set.words.s1Card(target), set.words.s1Glitch(target));
 
-  const problems = S.work.variant.problems.map((p) => ({ ...p, found: false, hinted: false }));
-  const st = { found: 0, wrong: 0, hinted: false, done: false };
+  const problems = all.map((p) => ({ ...p, found: false, hinted: false }));
+  const st = { found: 0, wrong: 0, hinted: false, hints: 0, done: false };
+  const hintLabel = () => (set.hints - st.hints === 1 ? "💡 Use my one hint" : `💡 Use a hint (${set.hints - st.hints} left)`);
   const body = $("sideBody");
-  body.innerHTML = `<div class="counter" id="counter">${problems.map((_, i) => `<span>${i + 1}</span>`).join("")}</div>
+  body.innerHTML = `<div class="counter" id="counter">${Array.from({ length: target }, (_, i) => `<span>${i + 1}</span>`).join("")}</div>
     <p class="muted small" id="wrongText">Wrong taps: 0</p>
     <ul class="found-list" id="foundList"></ul>
-    <button class="hint-btn" id="hintBtn">💡 Use my one hint</button>`;
-  const PAD = 16;
+    ${set.hints ? `<button class="hint-btn" id="hintBtn">${hintLabel()}</button>` : `<p class="muted small">No hints at this level.</p>`}`;
+  const PAD = set.tapPad;
   const inside = (p, pt) => pt.x >= p.rect[0] - PAD && pt.x <= p.rect[0] + p.rect[2] + PAD && pt.y >= p.rect[1] - PAD && pt.y <= p.rect[1] + p.rect[3] + PAD;
   const centreDist = (p, pt) => Math.hypot(p.rect[0] + p.rect[2] / 2 - pt.x, p.rect[1] + p.rect[3] / 2 - pt.y);
 
@@ -358,21 +370,23 @@ async function stage1() {
     st.done = true;
     S.times.spot = stopTimer();
     S.flyerEl.removeEventListener("pointerdown", onTap);
-    S.spot = { found: st.found, wrong: st.wrong, hinted: st.hinted, score: spotScore(st), total: problems.length };
-    const missed = problems.filter((p) => !p.found);
+    S.spot = { found: st.found, wrong: st.wrong, hinted: st.hinted, hints: st.hints, score: spotScore(st, target, set.wrongPenalty), total: target };
+    // Spotting the blurry picture means it gets swapped for the sharp version.
+    S.blurryFixed = !!problems.find((p) => p.id === "blurry" && p.found);
+    const missed = st.found >= target ? [] : problems.filter((p) => !p.found);
     if (missed.length) {
       missed.forEach((p) => { const m = markProblem(p, "hintglow"); m.title = p.label; });
       toast(`Missed: ${missed.map((p) => p.label.toLowerCase()).join("; ")}`, true);
       setTimeout(stage2, 2600);
     } else {
       sfx.fanfare();
-      toast("All 4 problems found! 🎉");
+      toast(target === problems.length ? `All ${target} problems found! 🎉` : `You found ${target} mistakes! 🎉`);
       setTimeout(stage2, 1400);
     }
   };
 
   const onTap = (e) => {
-    if (st.done) return;
+    if (st.done || st.found >= target) return;
     const pt = toFlyer(e);
     const hits = problems.filter((p) => !p.found && inside(p, pt)).sort((a, b) => centreDist(a, pt) - centreDist(b, pt));
     if (!hits.length && problems.some((p) => p.found && inside(p, pt))) return; // tapped a problem already found: no penalty
@@ -388,7 +402,7 @@ async function stage1() {
       burst(e.clientX, e.clientY);
       sfx.chime();
       glitchReact("sulk", pick(LINES.hit));
-      if (st.found === problems.length) setTimeout(() => finish("all"), 700);
+      if (st.found === target) setTimeout(() => finish("all"), 700);
     } else {
       st.wrong++;
       $("wrongText").textContent = `Wrong taps: ${st.wrong}`;
@@ -404,41 +418,40 @@ async function stage1() {
     }
   };
   S.flyerEl.addEventListener("pointerdown", onTap);
-  $("hintBtn").addEventListener("click", () => {
-    const p = problems.find((x) => !x.found);
-    if (!p || st.hinted) return;
+  $("hintBtn")?.addEventListener("click", () => {
+    const p = problems.find((x) => !x.found && !x.hinted);
+    if (!p || st.hints >= set.hints) return;
+    st.hints++;
     st.hinted = true;
     p.hinted = true;
-    $("hintBtn").disabled = true;
-    $("hintBtn").textContent = "💡 Hint used";
+    const left = set.hints - st.hints;
+    $("hintBtn").disabled = left <= 0;
+    $("hintBtn").textContent = left <= 0 ? "💡 No hints left" : hintLabel();
     const g = markProblem(p, "hintglow");
     setTimeout(() => g.remove(), 2200);
     sfx.sparkle();
   });
   glitchReact("grin", "Find my mistakes… if you can!");
-  startTimer(CFG.STAGE_TIME[1], finish);
+  startTimer(stageTime(1), finish);
 }
 
 // ---------------------------------------------------------------- STAGE 2: fix the layout
 async function stage2() {
   setStageDots(2);
-  setSide("Fix the layout", "Drag the pieces into place. Watch the checklist turn green.");
+  const set = B();
+  setSide("Fix the layout", set.words.s2Side);
   S.work = cloneState(S.broken);
+  if (S.blurryFixed) S.work.blurry = false;
   const f = drawFlyer(S.work, true);
   const hasClutter = S.work.stickers.length > 0;
   await stageCard(2, "Fix the Layout",
-    `Drag the heading, picture and text into a neat, readable flyer.${hasClutter ? " Drag Glitch's random stickers off the flyer to remove them." : ""}`,
+    `${set.words.s2Card}${hasClutter ? " Drag Glitch's random stickers off the flyer to remove them." : ""}`,
     "Try to fix my masterpiece. Hehehe!");
 
-  const items = [
-    ["heading", "Heading stands out at the top"],
-    ["overlap", "Nothing overlapping or off the edge"],
-    ["align", "Everything lined up"],
-    ["spacing", "Even space between sections"],
-  ];
-  if (hasClutter) items.push(["clutter", "Glitch's stickers cleared"]);
-  $("sideBody").innerHTML = `<ul class="checklist" id="checklist">${items.map(([k, t]) => `<li data-k="${k}">${t}</li>`).join("")}</ul>
-    <p class="muted small">Tip: the pink line appears when something is centred.</p>`;
+  const items = ["heading", "overlap", "align", "spacing"].map((k, i) => [k, set.words.checklist[i]]);
+  if (hasClutter) items.push(["clutter", set.words.clutter]);
+  $("sideBody").innerHTML = `<ul class="checklist${set.liveChecklist ? "" : " judge"}" id="checklist">${items.map(([k, t]) => `<li data-k="${k}">${t}</li>`).join("")}</ul>
+    <p class="muted small">${set.liveChecklist ? "Tip: the pink line appears when something is centred." : "Pro level: these rules are marked strictly at the end, and the list will not tick itself."}</p>`;
   const guideV = Object.assign(document.createElement("div"), { className: "guide v" });
   const guideL = Object.assign(document.createElement("div"), { className: "guide v" });
   f.append(guideV, guideL);
@@ -446,7 +459,8 @@ async function stage2() {
 
   const passed = new Set();
   const updateChecklist = () => {
-    const r = layoutRules(S.work);
+    const r = layoutRules(S.work, set.tol);
+    if (!set.liveChecklist) return r;
     const spacingOnly = Math.min(10, r.spacing + r.clutterLeft * 2);
     const state = { heading: r.heading >= 9, overlap: r.overlap >= 9, align: r.align >= 9, spacing: spacingOnly >= 9, clutter: r.clutterLeft === 0 };
     document.querySelectorAll("#checklist li").forEach((li) => {
@@ -492,11 +506,11 @@ async function stage2() {
     if (!drag.isSticker) {
       x = Math.max(-m.w * 0.25, Math.min(W - m.w * 0.75, x));
       y = Math.max(-m.h * 0.25, Math.min(H - m.h * 0.75, y));
-      if (Math.abs(x + m.w / 2 - W / 2) < 12) { x = W / 2 - m.w / 2; snappedC = true; }
+      if (Math.abs(x + m.w / 2 - W / 2) < set.snap) { x = W / 2 - m.w / 2; snappedC = true; }
       else {
         for (const id of CONTENT_IDS) {
           const o = S.work.els[id];
-          if (o !== m && Math.abs(o.x - x) < 8) { x = o.x; snappedL = x; break; }
+          if (o !== m && Math.abs(o.x - x) < set.snap * 0.7) { x = o.x; snappedL = x; break; }
         }
       }
     }
@@ -540,14 +554,14 @@ async function stage2() {
     S.times.fix = stopTimer();
     f.classList.remove("draggable");
     f.removeEventListener("pointerdown", startDrag);
-    S.rules = layoutRules(S.work);
+    S.rules = layoutRules(S.work, set.tol);
     S.rules.score = Math.round((S.rules.heading + S.rules.overlap + S.rules.align + S.rules.spacing) * 10) / 10;
     sfx.sparkle();
     setTimeout(stage3, 600);
   };
   actionButton("Done fixing", "btn-gold", finish);
   glitchReact("grin", "Go on then, move things around…");
-  startTimer(CFG.STAGE_TIME[2], finish);
+  startTimer(stageTime(2), finish);
 }
 
 // ---------------------------------------------------------------- STAGE 3: the final touch
@@ -555,7 +569,7 @@ async function stage3() {
   setStageDots(3);
   setSide("The final touch", "Make it easy to read and nice to look at.");
   drawFlyer(S.work);
-  await stageCard(3, "The Final Touch", "Three quick choices: colours, background and line spacing. Each one changes your flyer live.", "You'll never pick good colours! Hehe.");
+  await stageCard(3, "The Final Touch", B().words.s3Card, "You'll never pick good colours! Hehe.");
 
   let done = false;
   const finish = () => {
@@ -564,7 +578,7 @@ async function stage3() {
     S.times.final = stopTimer();
     S.touches = {
       palette: S.choices.palette, background: S.choices.background, lineHeight: S.choices.lineHeight,
-      colour: paletteScore(S.choices.palette), bg: backgroundScore(S.choices.background), lines: lineSpacingScore(S.choices.lineHeight),
+      colour: paletteScore(S.choices.palette), bg: backgroundScore(S.choices.background), lines: lineSpacingScore(S.choices.lineHeight, B().lineRange),
     };
     S.touches.score = S.touches.colour + S.touches.bg + S.touches.lines;
     finishGame();
@@ -575,7 +589,7 @@ async function stage3() {
   const next = () => { r++; if (r < rounds.length) rounds[r](next, r); else finish(); };
   rounds[0](next, 0);
   glitchReact("grin", "Colours are my favourite thing to mess up!");
-  startTimer(CFG.STAGE_TIME[3], finish);
+  startTimer(stageTime(3), finish);
 }
 
 function roundShell(index, title, text) {
@@ -590,12 +604,13 @@ function refreshFlyer() {
 }
 
 function roundColour(next, i) {
-  const body = roundShell(i, "Choose a colour combination", "Tap a set to try it on your flyer. Pick the one that is easiest to read.");
-  body.innerHTML = `<div class="chips">${PALETTE_CHOICES.map((k) => {
+  const set = B();
+  const body = roundShell(i, set.words.colour[0], set.words.colour[1]);
+  body.innerHTML = `<div class="chips">${set.palettes.map((k) => {
     const p = PALETTES[k];
     return `<button class="chip" data-k="${k}"><span class="swatch"><i style="background:${p.bg}"></i><i style="background:${p.heading}"></i><i style="background:${p.text}"></i><i style="background:${p.tagBg}"></i></span>${p.name}</button>`;
   }).join("")}</div>
-  <div style="margin-top:14px"><div class="meter-row"><span>Readability</span><span id="readLabel">Not chosen</span></div><div class="meter"><i id="readBar"></i></div></div>`;
+  <div style="margin-top:14px"${set.meter ? "" : " hidden"}><div class="meter-row"><span>Readability</span><span id="readLabel">Not chosen</span></div><div class="meter"><i id="readBar"></i></div></div>`;
   const ok = actionButton("Use these colours", "btn-gold", () => { sfx.chime(); next(); });
   ok.disabled = true;
   body.querySelectorAll(".chip").forEach((c) => c.addEventListener("click", () => {
@@ -614,8 +629,9 @@ function roundColour(next, i) {
 }
 
 function roundBackground(next, i) {
-  const body = roundShell(i, "Pick a background", "The background should help the text stand out, not fight it.");
-  body.innerHTML = `<div class="chips">${BACKGROUND_CHOICES.map((k) => {
+  const set = B();
+  const body = roundShell(i, set.words.background[0], set.words.background[1]);
+  body.innerHTML = `<div class="chips">${set.backgrounds.map((k) => {
     const preview = bgCSS({ ...S.work, background: k }, PALETTES[S.work.palette === "glitch" ? "snow" : S.work.palette]);
     return `<button class="chip" data-k="${k}"><span class="bgprev" style="background:${preview}"></span>${BACKGROUNDS[k].name}</button>`;
   }).join("")}</div>`;
@@ -632,18 +648,38 @@ function roundBackground(next, i) {
 }
 
 function roundSpacing(next, i) {
-  const body = roundShell(i, "Set the line spacing", "Slide to change the space between the lines of the event details.");
+  const set = B();
+  const body = roundShell(i, set.words.spacing[0], set.words.spacing[1]);
+  const apply = (v) => {
+    S.choices.lineHeight = v;
+    S.work.lineHeight = v;
+    const det = S.flyerEl.querySelector(".el.details");
+    if (det) det.style.setProperty("--lh", v);
+  };
+  if (set.lines === "buttons") {
+    // Younger players pick one of three clear options instead of using a slider.
+    const opts = [[0.95, "Squashed"], [1.45, "Just right"], [2, "Very spread out"]];
+    body.innerHTML = `<div class="chips">${opts.map(([v, t]) => `<button class="chip" data-v="${v}"><span class="lh-demo" style="--lh:${v}"><i></i><i></i><i></i></span>${t}</button>`).join("")}</div>`;
+    const ok = actionButton("Finish my flyer ✨", "btn-gold", () => { sfx.chime(); next(); });
+    ok.disabled = true;
+    body.querySelectorAll(".chip").forEach((c) => c.addEventListener("click", () => {
+      body.querySelectorAll(".chip").forEach((x) => x.classList.toggle("sel", x === c));
+      apply(Number(c.dataset.v));
+      ok.disabled = false;
+      sfx.pop();
+    }));
+    return;
+  }
+  const guided = set.lines === "guided";
   body.innerHTML = `<label class="meter-row" for="lhSlider"><span>Line spacing</span><span id="lhVal">${S.choices.lineHeight.toFixed(2)}</span></label>
-    <input type="range" class="slider" id="lhSlider" min="0.8" max="2" step="0.05" value="${S.choices.lineHeight}">
-    <p class="muted small" style="display:flex;justify-content:space-between"><span>Squashed</span><span>Spread out</span></p>`;
+    <div class="slider-wrap${guided ? " guided" : ""}">${guided ? `<i class="good-zone" style="left:${((1.3 - 0.8) / 1.2) * 100}%;width:${((1.65 - 1.3) / 1.2) * 100}%"></i>` : ""}
+    <input type="range" class="slider" id="lhSlider" min="0.8" max="2" step="0.05" value="${S.choices.lineHeight}"></div>
+    <p class="muted small" style="display:flex;justify-content:space-between"><span>Squashed</span>${guided ? `<span style="color:var(--good)">Green zone = easy to read</span>` : ""}<span>Spread out</span></p>`;
   actionButton("Finish my flyer ✨", "btn-gold", () => { sfx.chime(); next(); });
   $("lhSlider").addEventListener("input", (e) => {
     const v = Number(e.target.value);
-    S.choices.lineHeight = v;
-    S.work.lineHeight = v;
+    apply(v);
     $("lhVal").textContent = v.toFixed(2);
-    const det = S.flyerEl.querySelector(".el.details");
-    if (det) det.style.setProperty("--lh", v);
   });
 }
 
@@ -655,7 +691,8 @@ async function finishGame() {
     spot: S.spot.score / 30, heading: S.rules.heading / 10, overlap: S.rules.overlap / 10, align: S.rules.align / 10,
     spacing: S.rules.spacing / 10, colour: S.touches.colour / 10, background: S.touches.bg / 10, lines: S.touches.lines / 10,
   };
-  const corrections = S.spot.found
+  const maxCorrections = S.spot.total + 7;
+  const corrections = Math.min(S.spot.found, S.spot.total)
     + ["heading", "overlap", "align", "spacing"].filter((k) => S.rules[k] >= 9).length
     + [S.touches.colour, S.touches.bg, S.touches.lines].filter((v) => v >= 8).length;
   const fb = feedback(cats);
@@ -665,10 +702,12 @@ async function finishGame() {
   const record = {
     timestamp: new Date().toISOString(),
     name: S.player.name,
-    quizmasId: S.player.id,
     game: CFG.GAME_ID,
     gameName: CFG.GAME_NAME,
     attempt: S.attempt,
+    grade: S.grade.label,
+    gradeNumber: S.grade.n,
+    band: S.band.name,
     official: S.official,
     score: total,
     maxScore: 100,
@@ -679,31 +718,32 @@ async function finishGame() {
     problemsFound: `${S.spot.found}/${S.spot.total}`,
     wrongTaps: S.spot.wrong,
     hintUsed: S.spot.hinted,
-    corrections: `${corrections}/11`,
+    hintsUsed: S.spot.hints,
+    corrections: `${corrections}/${maxCorrections}`,
     flyerVersion: S.work.variant.key,
     timeSpot: S.times.spot, timeFix: S.times.fix, timeFinal: S.times.final, totalSeconds: seconds,
     device: coarse ? (Math.min(screen.width, screen.height) < 700 ? "phone" : "tablet") : "computer",
     strength: fb.good, improve: fb.work,
+    breakdown: `${S.grade.label} (${S.band.name}) · Spot ${S.spot.score}/30 · Layout ${S.rules.score}/40 · Final touch ${S.touches.score}/30`,
+    details: `Class ${S.grade.label}; level ${S.band.name}; problems found ${S.spot.found}/${S.spot.total}; wrong taps ${S.spot.wrong}; hints ${S.spot.hints}; corrections ${corrections}/${maxCorrections}; flyer ${S.work.variant.key}`,
   };
   S.result = record;
-  showResults(record, fb, corrections);
+  showResults(record, fb, corrections, maxCorrections);
   const status = await saveResult(record);
-  $("saveStatus").textContent = !S.official
-    ? (status === "sent" ? "Practice round saved (not your official score)." : "Practice round recorded on this device.")
-    : status === "sent" ? "✓ Official score saved to Quizmas." : status === "queued" ? "✓ Score saved on this device. It will be sent to Quizmas automatically." : "✓ Saved on this device. It will upload when you're back online.";
+  $("saveStatus").textContent = status === "sent" ? "✓ Score saved! Tap 🏆 Scoreboard to see your position." : status === "queued" ? "✓ Score saved on this device. It will be sent to Quizmas automatically." : "✓ Saved on this device. It will upload when you're back online.";
 }
 
-function showResults(rec, fb, corrections) {
+function showResults(rec, fb, corrections, maxCorrections) {
   show("results");
   $("resultsName").textContent = rec.score >= 75 ? `Brilliant work, ${rec.name.split(" ")[0]}!` : rec.score >= 55 ? `Nice job, ${rec.name.split(" ")[0]}!` : `Good effort, ${rec.name.split(" ")[0]}!`;
   $("levelText").textContent = rec.level;
-  $("attemptTag").textContent = S.official ? "OFFICIAL SCORE" : `PRACTICE ROUND ${S.attempt - 1} · NOT COUNTED`;
+  $("attemptTag").textContent = `ROUND ${S.attempt} · ${rec.grade} · ${rec.band.toUpperCase()} LEVEL`;
   $("breakdown").innerHTML = [
     ["Spot the problems", rec.spotScore, 30, `${rec.problemsFound} found${rec.wrongTaps ? `, ${rec.wrongTaps} wrong tap${rec.wrongTaps > 1 ? "s" : ""}` : ""}`],
     ["Fix the layout", rec.layoutScore, 40, ""],
     ["Final touches", rec.finalTouchScore, 30, ""],
   ].map(([t, v, m, note]) => `<div class="bd-row"><span>${t}${note ? ` <small class="muted">(${note})</small>` : ""}</span><b>${v} / ${m}</b><div class="bd-bar"><i data-w="${(v / m) * 100}"></i></div></div>`).join("")
-    + `<p class="muted small">Corrections completed: <b>${corrections} of 11</b> · Time: ${Math.floor(rec.totalSeconds / 60)}m ${rec.totalSeconds % 60}s</p>`;
+    + `<p class="muted small">Corrections completed: <b>${corrections} of ${maxCorrections}</b> · Time: ${Math.floor(rec.totalSeconds / 60)}m ${rec.totalSeconds % 60}s</p>`;
   $("feedback").innerHTML = `<div class="fb good"><span>🌟</span><div>${fb.good}</div></div><div class="fb work"><span>🎯</span><div>${fb.work}</div></div>`;
 
   // Finished flyer on the 3D noticeboard.
@@ -766,7 +806,7 @@ function setupBeforeAfter() {
 async function downloadBadge() {
   const r = S.result;
   const blob = await makeBadge({
-    name: r.name, id: r.quizmasId, score: r.score, level: r.level, gameName: CFG.GAME_NAME,
+    name: r.name, id: r.grade, score: r.score, level: r.level, gameName: CFG.GAME_NAME,
     date: new Date().toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }), official: r.official,
   });
   const url = URL.createObjectURL(blob);
@@ -796,6 +836,7 @@ function boot() {
   $("beginBtn").addEventListener("click", () => { storyRun++; sfx.pop(); startRound(); });
   $("skipStory").addEventListener("click", () => { storyRun++; startRound(); });
   $("againBtn").addEventListener("click", () => { sfx.pop(); startRound(); });
+  $("boardBtn").addEventListener("click", () => { sfx.pop(); openScoreboard({ name: S.player && S.player.name, grade: S.grade, game: CFG.GAME_ID }); });
   $("badgeBtn").addEventListener("click", downloadBadge);
   $("muteBtn").addEventListener("click", () => {
     const m = !audio.isMuted();
